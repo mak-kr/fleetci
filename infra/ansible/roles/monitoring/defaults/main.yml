@@ -1,0 +1,6 @@
+---
+fleet_monitoring_dir: /opt/fleet-monitoring
+fleet_monitoring_compose: compose.yml
+fleet_monitoring_project: fleetci-monitoring
+fleet_monitoring_files: [compose.yml, prometheus.yml]
+fleet_monitoring_env_source: ""

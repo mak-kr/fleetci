@@ -1,0 +1,22 @@
+[Unit]
+Description=FleetCI Edge agent
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service fleetci-docker-filter.service
+After=fleetci-docker-filter.service
+
+[Service]
+Type=simple
+# Accès au daemon Docker rootful : processus de contrôle privilégié.
+# L'application doit rester non-root (contrat rôle 3).
+User=root
+WorkingDirectory={{ fleet_agent_dir }}
+EnvironmentFile={{ fleet_config_dir }}/secrets.env
+Environment="FLEET_DESIRED_URL={{ fleet_desired_url }}"
+ExecStart={{ fleet_agent_dir }}/agent.sh
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

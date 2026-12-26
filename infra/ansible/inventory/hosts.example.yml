@@ -1,0 +1,43 @@
+# Adresses de documentation : à remplacer par les IP du professeur.
+all:
+  vars:
+    ansible_user: ubuntu
+    ansible_ssh_common_args: "-o PasswordAuthentication=no -o KbdInteractiveAuthentication=no"
+    ansible_python_interpreter: /usr/bin/python3
+    fleet_confirm_real: false
+    fleet_lab: false
+    # Adresse du contrôleur Ansible et du serveur Prometheus (CIDR IPv4).
+    fleet_admin_cidr: "192.0.2.10/32"
+    fleet_metrics_cidr: "192.0.2.20/32"
+    fleet_app_port: 3000
+    fleet_cosign_public_key: ""
+    fleet_cosign_version: ""
+    fleet_cosign_sha256: {}
+    fleet_agent_source: ""
+    fleet_desired_url: ""
+    fleet_monitoring_source: ""
+    fleet_monitoring_compose: compose.yml
+    # Fichiers relatifs à la source, à adapter aux fichiers du rôle 4.
+    fleet_monitoring_files: [compose.yml, prometheus.yml]
+    # Optionnel : chemin absolu d'un .env hors Git sur le contrôleur.
+    fleet_monitoring_env_source: ""
+  children:
+    edge:
+      children:
+        canary:
+          hosts:
+            edge-canary:
+              ansible_host: 192.0.2.11
+              fleet_group: canary
+        stable:
+          hosts:
+            edge-stable-1:
+              ansible_host: 192.0.2.12
+              fleet_group: stable
+            edge-stable-2:
+              ansible_host: 192.0.2.13
+              fleet_group: stable
+    monitoring:
+      hosts:
+        monitor:
+          ansible_host: 192.0.2.20

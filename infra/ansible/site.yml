@@ -1,0 +1,83 @@
+---
+# Déploiement véritable : requiert les contrats des autres rôles.
+- name: Vérifier les conditions avant toute modification
+  hosts: all
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Exiger une confirmation et des machines identifiées
+      ansible.builtin.assert:
+        that:
+          - fleet_confirm_real | default(false) | bool
+          - not (fleet_lab | default(false) | bool)
+          - ansible_user is defined
+          - ansible_user != 'root'
+          - ansible_host is defined
+          - not (ansible_host is match('^192\\.0\\.2\\.'))
+          - fleet_admin_cidr | default('') | length > 0
+          - fleet_metrics_cidr | default('') | length > 0
+        fail_msg: Adapter l'inventaire local avant le déploiement.
+    - name: Vérifier les artefacts des rôles 1 et 3
+      when: "'edge' in group_names"
+      block:
+        - name: Vérifier les paramètres Edge
+          ansible.builtin.assert:
+            that:
+              - fleet_group in ['canary', 'stable']
+              - fleet_cosign_public_key | length > 0
+              - fleet_agent_source | length > 0
+              - fleet_cosign_version | length > 0
+              - fleet_cosign_sha256 | length > 0
+              - fleet_desired_url is match('^https://')
+        - name: Vérifier les chemins sur le contrôleur
+          ansible.builtin.stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ fleet_cosign_public_key }}"
+            - "{{ fleet_agent_source }}"
+          delegate_to: localhost
+          become: false
+          register: edge_artifacts
+        - name: Refuser les artefacts absents
+          ansible.builtin.assert:
+            that: item.stat.exists and item.stat.isreg
+          loop: "{{ edge_artifacts.results }}"
+    - name: Vérifier le fichier Compose fourni par le rôle 4
+      when: "'monitoring' in group_names"
+      block:
+        - name: Chercher le fichier Compose
+          ansible.builtin.stat:
+            path: "{{ fleet_monitoring_source }}/{{ fleet_monitoring_compose }}"
+          register: monitor_artifact
+          delegate_to: localhost
+          become: false
+        - name: Refuser le monitoring absent
+          ansible.builtin.assert:
+            that:
+              - fleet_monitoring_source | length > 0
+              - monitor_artifact.stat.exists
+              - monitor_artifact.stat.isreg
+
+- name: Provisionner les nœuds Edge
+  hosts: edge
+  become: true
+  any_errors_fatal: true
+  roles:
+    - security
+    - docker
+  tasks:
+    - name: Filtrer les publications Docker Edge
+      ansible.builtin.include_role:
+        name: security
+        tasks_from: docker_filter
+    - name: Installer et lancer l'agent
+      ansible.builtin.include_role:
+        name: node
+
+- name: Déployer Prometheus et Grafana
+  hosts: monitoring
+  become: true
+  roles:
+    - security
+    - docker
+    - monitoring

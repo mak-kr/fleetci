@@ -1,0 +1,5 @@
+---
+fleet_config_dir: /etc/fleet
+fleet_agent_dir: /opt/fleet-agent
+fleet_lab: false
+fleet_desired_url: ""

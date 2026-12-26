@@ -1,0 +1,56 @@
+---
+# Règle IPv4 du port applicatif publié. Ne pas utiliser avec un autre backend
+# Docker sans adapter les règles et valider sur une machine de test.
+- name: Vérifier que Docker utilise la chaîne iptables attendue
+  ansible.builtin.command: iptables -w -S DOCKER-USER
+  changed_when: false
+
+- name: Vérifier le port applicatif
+  ansible.builtin.assert:
+    that:
+      - fleet_app_port | int >= 1
+      - fleet_app_port | int <= 65535
+      - fleet_metrics_cidr is match('^[0-9.]+/[0-9]+$')
+
+- name: Installer le filtre des publications Edge
+  ansible.builtin.copy:
+    dest: /usr/local/sbin/fleetci-docker-filter
+    mode: '0755'
+    content: |
+      #!/bin/sh
+      set -eu
+      # Bloquer les paquets DNAT originaux vers le port de l'app
+      # sauf depuis le réseau du collecteur autorisé.
+      iptables -w -N FLEETCI-EDGE 2>/dev/null || iptables -w -S FLEETCI-EDGE >/dev/null
+      iptables -w -F FLEETCI-EDGE
+      iptables -w -A FLEETCI-EDGE -p tcp ! -s {{ fleet_metrics_cidr }} -m conntrack --ctstate DNAT --ctorigdstport {{ fleet_app_port | int }} --ctdir ORIGINAL -j DROP
+      iptables -w -C DOCKER-USER -j FLEETCI-EDGE 2>/dev/null || iptables -w -I DOCKER-USER 1 -j FLEETCI-EDGE
+  register: packet_filter
+
+- name: Installer le service de filtrage persistant
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/fleetci-docker-filter.service
+    mode: '0644'
+    content: |
+      [Unit]
+      Description=FleetCI - filtre des ports Docker Edge
+      After=docker.service
+      Requires=docker.service
+      PartOf=docker.service
+      Before=fleet-agent.service
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/fleetci-docker-filter
+      RemainAfterExit=yes
+
+      [Install]
+      WantedBy=docker.service
+  register: filter_unit
+
+- name: Activer le filtre avant le démarrage de l'agent
+  ansible.builtin.systemd_service:
+    name: fleetci-docker-filter
+    daemon_reload: "{{ filter_unit.changed }}"
+    enabled: true
+    state: "{{ 'restarted' if filter_unit.changed or packet_filter.changed else 'started' }}"
