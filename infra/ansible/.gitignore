@@ -1,0 +1,8 @@
+inventory/hosts.local.yml
+group_vars/all.local.yml
+results/
+*.retry
+.env
+*.pem
+*.key
+secrets.env

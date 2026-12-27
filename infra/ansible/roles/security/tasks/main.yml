@@ -1,0 +1,98 @@
+---
+# Seulement pour les machines réelles; pas d'UFW dans les conteneurs du labo.
+- name: Vérifier que le compte SSH n'est pas root
+  ansible.builtin.command: id -un
+  become: false
+  changed_when: false
+  register: ssh_user
+
+- name: Refuser root comme compte SSH
+  ansible.builtin.assert:
+    that: ssh_user.stdout != 'root'
+
+- name: Identifier l'adresse source de la session SSH
+  ansible.builtin.command: printenv SSH_CONNECTION
+  become: false
+  changed_when: false
+  register: ssh_connection
+
+- name: Vérifier que le CIDR de gestion contient l'adresse SSH actuelle
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - "import ipaddress,sys; assert ipaddress.ip_address(sys.argv[1]) in ipaddress.ip_network(sys.argv[2], strict=False); assert ipaddress.ip_network(sys.argv[3], strict=False).version == 4"
+      - "{{ ssh_connection.stdout.split()[0] }}"
+      - "{{ fleet_admin_cidr }}"
+      - "{{ fleet_metrics_cidr }}"
+  changed_when: false
+
+- name: Installer le pare-feu
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Autoriser d'abord SSH depuis le réseau d'administration
+  ansible.builtin.command:
+    argv: [ufw, allow, proto, tcp, from, "{{ fleet_admin_cidr }}", to, any, port, "{{ ansible_port | default(22) | string }}"]
+  environment:
+    LC_ALL: C
+  register: ufw_ssh
+  changed_when: "'Skipping' not in ufw_ssh.stdout"
+
+- name: Autoriser la collecte de métriques Edge depuis Prometheus
+  ansible.builtin.command:
+    argv: [ufw, allow, proto, tcp, from, "{{ fleet_metrics_cidr }}", to, any, port, "{{ fleet_app_port | string }}"]
+  environment:
+    LC_ALL: C
+  register: ufw_metrics
+  changed_when: "'Skipping' not in ufw_metrics.stdout"
+  when: "'edge' in group_names"
+
+- name: Politique entrante et sortante UFW
+  ansible.builtin.command: "ufw default {{ item }}"
+  loop: ["deny incoming", "allow outgoing"]
+  changed_when: false
+
+- name: Activer UFW après ajout de l'accès SSH
+  ansible.builtin.command: ufw --force enable
+  changed_when: false
+
+- name: Déposer une configuration SSH à clé uniquement
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/00-fleetci.conf
+    owner: root
+    group: root
+    mode: '0644'
+    validate: /usr/sbin/sshd -t -f %s
+    content: |
+      PubkeyAuthentication yes
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+  register: ssh_config
+
+- name: Valider la syntaxe de sshd avant rechargement
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+
+- name: Vérifier la configuration SSH effective
+  ansible.builtin.command: /usr/sbin/sshd -T
+  changed_when: false
+  register: ssh_effective
+
+- name: Vérifier que les politiques demandées sont appliquées
+  ansible.builtin.assert:
+    that:
+      - "'pubkeyauthentication yes' in ssh_effective.stdout_lines"
+      - "'passwordauthentication no' in ssh_effective.stdout_lines"
+      - "'kbdinteractiveauthentication no' in ssh_effective.stdout_lines"
+      - "'permitrootlogin no' in ssh_effective.stdout_lines"
+
+- name: Recharger SSH sans couper les connexions existantes
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded
+  when: ssh_config.changed

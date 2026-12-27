@@ -1,0 +1,32 @@
+---
+- name: Tester le rôle de déploiement du monitoring sur le contrôleur
+  hosts: localhost
+  connection: local
+  become: true
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+    fleet_monitoring_dir: /opt/fleetci-role2-lab-monitoring
+    fleet_monitoring_project: fleetci-role2-lab-monitoring
+    fleet_monitoring_source: "{{ playbook_dir }}/lab"
+  roles:
+    - monitoring
+  post_tasks:
+    - name: Attendre la disponibilité de Prometheus
+      ansible.builtin.uri:
+        url: http://127.0.0.1:19090/-/ready
+        status_code: 200
+      register: prom
+      retries: 20
+      delay: 3
+      until: prom.status | default(0) == 200
+      become: false
+
+    - name: Attendre la disponibilité de Grafana
+      ansible.builtin.uri:
+        url: http://127.0.0.1:13000/api/health
+        status_code: 200
+      register: grafana
+      retries: 20
+      delay: 3
+      until: grafana.status | default(0) == 200
+      become: false

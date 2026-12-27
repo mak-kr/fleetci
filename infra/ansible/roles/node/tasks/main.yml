@@ -1,0 +1,148 @@
+---
+- name: Vérifier le groupe et le nom du nœud
+  ansible.builtin.assert:
+    that:
+      - fleet_group in ['canary', 'stable']
+      - inventory_hostname is match('^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')
+
+- name: Dépendances de l'agent
+  ansible.builtin.apt:
+    name: [openssl, ca-certificates, curl, jq]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: not fleet_lab | bool
+
+- name: Compte applicatif dédié non-root sans connexion interactive
+  ansible.builtin.user:
+    name: fleet-runtime
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    password_lock: true
+
+- name: Répertoires de configuration et d'exécution
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - "{{ fleet_config_dir }}"
+    - "{{ fleet_agent_dir }}"
+
+- name: Déclarer le groupe du nœud
+  ansible.builtin.copy:
+    content: "{{ fleet_group }}\n"
+    dest: "{{ fleet_config_dir }}/group"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Déclarer son identité
+  ansible.builtin.copy:
+    content: "{{ inventory_hostname }}\n"
+    dest: "{{ fleet_config_dir }}/node-id"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Générer une fois un jeton unique local
+  ansible.builtin.shell: |
+    set -eu
+    umask 077
+    token="$(openssl rand -hex 32)"
+    printf 'FLEET_NODE_TOKEN=%s\n' "$token" > "{{ fleet_config_dir }}/secrets.env"
+  args:
+    creates: "{{ fleet_config_dir }}/secrets.env"
+  no_log: true
+
+- name: Garantir la protection des secrets
+  ansible.builtin.file:
+    path: "{{ fleet_config_dir }}/secrets.env"
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+
+- name: Vérifier qu'un jeton valide existe (sans le divulguer)
+  ansible.builtin.command:
+    argv: [grep, -Eq, '^FLEET_NODE_TOKEN=[a-f0-9]{64}$', "{{ fleet_config_dir }}/secrets.env"]
+  changed_when: false
+  no_log: true
+
+- name: Ajouter l'identifiant au fichier d'environnement
+  ansible.builtin.lineinfile:
+    path: "{{ fleet_config_dir }}/secrets.env"
+    regexp: '^FLEET_NODE_ID='
+    line: "FLEET_NODE_ID={{ inventory_hostname }}"
+  no_log: true
+
+- name: Vérifier le format de la clé publique
+  ansible.builtin.command:
+    argv: [openssl, pkey, -pubin, -in, "{{ fleet_cosign_public_key }}", -noout]
+  delegate_to: localhost
+  become: false
+  changed_when: false
+
+- name: Installer la clé publique fournie
+  ansible.builtin.copy:
+    src: "{{ fleet_cosign_public_key }}"
+    dest: "{{ fleet_config_dir }}/cosign.pub"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Installer Cosign avec empreinte SHA-256 fournie par le rôle 1
+  when: not fleet_lab | bool
+  block:
+    - name: Déterminer l'architecture Cosign
+      ansible.builtin.set_fact:
+        cosign_arch: "{{ 'amd64' if ansible_architecture == 'x86_64' else 'arm64' }}"
+    - name: Vérifier la somme de contrôle attendue
+      ansible.builtin.assert:
+        that:
+          - fleet_cosign_version is match('^v[0-9]+\\.[0-9]+\\.[0-9]+$')
+          - fleet_cosign_sha256[cosign_arch] | default('') is match('^[a-fA-F0-9]{64}$')
+    - name: Télécharger le binaire officiel vérifié
+      ansible.builtin.get_url:
+        url: "https://github.com/sigstore/cosign/releases/download/{{ fleet_cosign_version }}/cosign-linux-{{ cosign_arch }}"
+        dest: /usr/local/bin/cosign
+        checksum: "sha256:{{ fleet_cosign_sha256[cosign_arch] }}"
+        owner: root
+        group: root
+        mode: '0755'
+    - name: Vérifier que Cosign se lance
+      ansible.builtin.command: /usr/local/bin/cosign version
+      changed_when: false
+
+- name: Déposer l'agent
+  ansible.builtin.copy:
+    src: "{{ fleet_agent_source }}"
+    dest: "{{ fleet_agent_dir }}/agent.sh"
+    owner: root
+    group: root
+    mode: '0755'
+  register: agent_copy
+
+- name: Déployer le service réel
+  when: not fleet_lab | bool
+  block:
+    - name: Déposer la configuration systemd
+      ansible.builtin.template:
+        src: fleet-agent.service.j2
+        dest: /etc/systemd/system/fleet-agent.service
+        mode: '0644'
+      register: agent_unit
+    - name: Activer l'agent
+      ansible.builtin.systemd_service:
+        name: fleet-agent
+        daemon_reload: "{{ agent_unit.changed }}"
+        enabled: true
+        state: "{{ 'restarted' if agent_copy.changed or agent_unit.changed else 'started' }}"
+
+- name: Exécuter uniquement le script factice en mode laboratoire
+  ansible.builtin.command: "{{ fleet_agent_dir }}/agent.sh"
+  changed_when: false
+  when: fleet_lab | bool

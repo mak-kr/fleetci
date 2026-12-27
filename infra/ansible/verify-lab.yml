@@ -1,0 +1,33 @@
+---
+- name: Contrôler les contrats sur les trois nœuds
+  hosts: edge
+  become: true
+  tasks:
+    - name: Contrôler groupe, identité, permissions et présence du compte
+      ansible.builtin.shell: |
+        set -eu
+        test "$(cat /etc/fleet/group)" = "{{ fleet_group }}"
+        test "$(cat /etc/fleet/node-id)" = "{{ inventory_hostname }}"
+        test "$(stat -c '%a:%U' /etc/fleet/secrets.env)" = "600:root"
+        test "$(stat -c '%a:%U' /etc/fleet/cosign.pub)" = "644:root"
+        grep -Eq '^FLEET_NODE_TOKEN=[a-f0-9]{64}$' /etc/fleet/secrets.env
+        getent passwd fleet-runtime >/dev/null
+        test "$(id -u fleet-runtime)" -ne 0
+        openssl pkey -pubin -in /etc/fleet/cosign.pub -noout
+        test -x /opt/fleet-agent/agent.sh
+      changed_when: false
+      no_log: true
+
+    - name: Calculer une empreinte du jeton sans le restituer
+      ansible.builtin.shell: "grep '^FLEET_NODE_TOKEN=' /etc/fleet/secrets.env | sha256sum | cut -d ' ' -f1"
+      register: node_token_hash
+      no_log: true
+      changed_when: false
+
+    - name: Vérifier l'unicité sur la flotte
+      ansible.builtin.assert:
+        that:
+          - groups['edge'] | length == 3
+          - (groups['edge'] | map('extract', hostvars, 'node_token_hash') | map(attribute='stdout') | unique | list | length) == 3
+        success_msg: Les trois jetons sont distincts.
+      run_once: true

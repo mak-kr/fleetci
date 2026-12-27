@@ -1,0 +1,101 @@
+---
+- name: Vérifier les fichiers de configuration attendus
+  ansible.builtin.assert:
+    that:
+      - fleet_monitoring_compose in fleet_monitoring_files
+      - item is match('^[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$')
+      - "'..' not in item.split('/')"
+      - item is not search('(^|/)(\\.env|secrets\\.env)$')
+      - item is not search('\\.(key|pem)$')
+  loop: "{{ fleet_monitoring_files }}"
+
+- name: Vérifier chaque fichier sur le contrôleur
+  ansible.builtin.stat:
+    path: "{{ fleet_monitoring_source }}/{{ item }}"
+    follow: false
+  delegate_to: localhost
+  become: false
+  loop: "{{ fleet_monitoring_files }}"
+  register: monitor_sources
+
+- name: Refuser les répertoires, liens symboliques et fichiers absents
+  ansible.builtin.assert:
+    that: item.stat.exists and item.stat.isreg
+  loop: "{{ monitor_sources.results }}"
+
+- name: Créer le dossier du monitoring
+  ansible.builtin.file:
+    path: "{{ fleet_monitoring_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0750'
+
+- name: Créer les sous-dossiers de configuration
+  ansible.builtin.file:
+    path: "{{ fleet_monitoring_dir }}/{{ item | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop: "{{ fleet_monitoring_files }}"
+  when: item | dirname | length > 0
+
+- name: Copier uniquement les fichiers explicitement désignés
+  ansible.builtin.copy:
+    src: "{{ fleet_monitoring_source }}/{{ item }}"
+    dest: "{{ fleet_monitoring_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop: "{{ fleet_monitoring_files }}"
+
+- name: Déposer les variables sensibles fournies hors Git
+  ansible.builtin.copy:
+    src: "{{ fleet_monitoring_env_source }}"
+    dest: "{{ fleet_monitoring_dir }}/.env"
+    owner: root
+    group: root
+    mode: '0600'
+  when: fleet_monitoring_env_source | length > 0
+  no_log: true
+
+- name: Valider la configuration Compose
+  ansible.builtin.command:
+    argv: [docker, compose, --project-name, "{{ fleet_monitoring_project }}", -f, "{{ fleet_monitoring_compose }}", config, --quiet]
+  args:
+    chdir: "{{ fleet_monitoring_dir }}"
+  changed_when: false
+
+- name: Lire la configuration normalisée sans exposer les variables
+  ansible.builtin.command:
+    argv: [docker, compose, --project-name, "{{ fleet_monitoring_project }}", -f, "{{ fleet_monitoring_compose }}", config, --format, json]
+  args:
+    chdir: "{{ fleet_monitoring_dir }}"
+  register: compose_json
+  changed_when: false
+  no_log: true
+
+- name: Refuser les publications non locales et le mode réseau host
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import json, sys
+        services = json.load(sys.stdin)["services"]
+        for service in services.values():
+            assert service.get("network_mode") != "host", "Mode host interdit"
+            for port in service.get("ports", []):
+                assert port.get("host_ip") in ("127.0.0.1", "::1"), "Publication non locale"
+    stdin: "{{ compose_json.stdout | from_json | to_json }}"
+  changed_when: false
+  no_log: true
+
+- name: Démarrer ou réconcilier la stack
+  ansible.builtin.command:
+    argv: [docker, compose, --project-name, "{{ fleet_monitoring_project }}", -f, "{{ fleet_monitoring_compose }}", up, -d, --wait, --wait-timeout, "120"]
+  args:
+    chdir: "{{ fleet_monitoring_dir }}"
+  register: compose_up
+  changed_when: "('Created' in compose_up.stderr or 'Started' in compose_up.stderr or 'Recreated' in compose_up.stderr)"

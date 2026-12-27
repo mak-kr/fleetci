@@ -1,0 +1,16 @@
+---
+- name: Tester le provisionnement dans des conteneurs SSH isolés
+  hosts: edge
+  become: true
+  vars:
+    fleet_lab: true
+    fleet_agent_source: "{{ playbook_dir }}/lab/agent.sh"
+  pre_tasks:
+    - name: Limiter le laboratoire aux conteneurs avec les ports locaux réservés
+      ansible.builtin.assert:
+        that:
+          - ansible_host == '127.0.0.1'
+          - ansible_port | int in [22221, 22222, 22223]
+          - ansible_user == 'fleetadmin'
+  roles:
+    - node
