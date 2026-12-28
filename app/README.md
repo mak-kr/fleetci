@@ -8,3 +8,22 @@ Application Node sans dependance externe, exposee par chaque noeud de la flotte.
 - Version lue depuis `APP_VERSION`, port depuis `PORT` (3000 par defaut).
 
 Lancer : `npm start` - Tester : `npm test`
+
+## Docker
+
+Construire l'image (depuis la racine du depot) :
+
+    docker build -t fleet-app:0.1.0 app
+
+Lancer comme sur un noeud, non-root et lecture seule :
+
+    docker run -d --name fleet-app \
+      --read-only --tmpfs /tmp \
+      --cap-drop ALL --security-opt no-new-privileges \
+      -p 127.0.0.1:3000:3000 \
+      -e APP_VERSION=0.1.0 \
+      fleet-app:0.1.0
+
+Image legere (base node:22-alpine, aucune dependance externe),
+utilisateur node, healthcheck Docker sur /health.
+La version est passee par APP_VERSION au lancement.
