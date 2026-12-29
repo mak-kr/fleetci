@@ -13,7 +13,7 @@ Lancer : `npm start` - Tester : `npm test`
 
 Construire l'image (depuis la racine du depot) :
 
-    docker build -t fleet-app:0.1.0 app
+    docker build -t fleet-app:0.1.0 --build-arg APP_VERSION=0.1.0 app
 
 Lancer comme sur un noeud, non-root et lecture seule :
 
@@ -21,9 +21,9 @@ Lancer comme sur un noeud, non-root et lecture seule :
       --read-only --tmpfs /tmp \
       --cap-drop ALL --security-opt no-new-privileges \
       -p 127.0.0.1:3000:3000 \
-      -e APP_VERSION=0.1.0 \
       fleet-app:0.1.0
 
 Image legere (base node:22-alpine, aucune dependance externe),
 utilisateur node, healthcheck Docker sur /health.
-La version est passee par APP_VERSION au lancement.
+La version est gravee dans l'image au build par --build-arg APP_VERSION
+(la CI passe le sha du commit, defaut dev en local).
