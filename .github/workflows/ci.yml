@@ -42,3 +42,33 @@ jobs:
       - name: Tests statiques Ansible
         working-directory: infra/ansible
         run: python tests/test_static.py
+
+    build:
+    needs: [test, ansible]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Connexion à GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build amd64 + arm64
+        uses: docker/build-push-action@v6
+        with:
+          context: app
+          platforms: linux/amd64,linux/arm64
+          build-args: APP_VERSION=${{ github.sha }}
+          tags: ghcr.io/mak-kr/fleetci:${{ github.sha }}
+          push: ${{ github.event_name == 'push' }}      
