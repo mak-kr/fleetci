@@ -43,7 +43,7 @@ jobs:
         working-directory: infra/ansible
         run: python tests/test_static.py
 
-    build:
+  build:
     needs: [test, ansible]
     runs-on: ubuntu-latest
     permissions:
@@ -71,4 +71,4 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: APP_VERSION=${{ github.sha }}
           tags: ghcr.io/mak-kr/fleetci:${{ github.sha }}
-          push: ${{ github.event_name == 'push' }}      
+          push: ${{ github.event_name == 'push' }}        
