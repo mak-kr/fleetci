@@ -14,9 +14,12 @@ sur le noeud, remplace le conteneur `fleet-app` avec les options
 durcies (lecture seule, tmpfs /tmp, aucun pouvoir special,
 no-new-privileges, redemarrage automatique), puis attend que
 `/health` reponde avant de mettre a jour l'etat local. Si la sante
-ne repond pas, le conteneur casse est supprime et l'etat local
-garde l'ancienne version. Le rollback automatique vers l'ancienne
-image et la verification Cosign restent a venir.
+ne repond pas, le conteneur casse est supprime et l'agent
+redeploie tout seul l'ancienne version : c'est le rollback local,
+signale par `rolledBack: true` dans les logs. La version cassee est
+notee dans l'etat local et n'est pas reessayee en boucle tant que
+la version voulue ne change pas (`failed_version_held`). La
+verification Cosign reste a venir.
 
 ## Version voulue
 
