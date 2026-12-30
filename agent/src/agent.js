@@ -90,9 +90,11 @@ export async function runOnce(
   }
 
   let currentImage = null;
+  let failedImage = null;
   try {
     const current = JSON.parse(await readFile(currentPath, "utf8"));
     currentImage = current?.image ?? null;
+    failedImage = current?.failedImage ?? null;
   } catch (error) {
     if (error.code !== "ENOENT") {
       return {
@@ -103,7 +105,16 @@ export async function runOnce(
     }
   }
 
-  const decision = decideDeployment({ group, desired, currentImage });
+  let decision = decideDeployment({ group, desired, currentImage });
+  if (decision.action === "deploy" && decision.targetImage === failedImage) {
+    decision = {
+      action: "noop",
+      reason: "failed_version_held",
+      group: decision.group,
+      targetImage: decision.targetImage,
+      currentImage,
+    };
+  }
   return {
     ...decision,
     desiredSource,
@@ -117,18 +128,43 @@ export async function applyDecision(
   { deploy = deployContainer } = {},
 ) {
   if (decision.action !== "deploy") {
-    return false;
+    return { applied: false };
   }
-  await deploy({ image: decision.targetImage });
+  try {
+    await deploy({ image: decision.targetImage });
+  } catch (deployError) {
+    if (!decision.currentImage || decision.currentImage === decision.targetImage) {
+      throw deployError;
+    }
+    try {
+      await deploy({ image: decision.currentImage });
+    } catch (rollbackError) {
+      throw new Error(
+        `deploiement en echec (${deployError.message}), ` +
+          `rollback en echec (${rollbackError.message})`,
+      );
+    }
+    await writeJsonAtomic(currentPath, {
+      image: decision.currentImage,
+      failedImage: decision.targetImage,
+      failedAt: new Date().toISOString(),
+    });
+    return {
+      applied: false,
+      rolledBack: true,
+      rollbackImage: decision.currentImage,
+      deployError: deployError.message,
+    };
+  }
   await writeJsonAtomic(currentPath, { image: decision.targetImage });
-  return true;
+  return { applied: true };
 }
 
 export async function reconcileOnce(paths = defaultPaths(), options = {}) {
   const decision = await runOnce(paths, options);
-  let applied = false;
+  let outcome;
   try {
-    applied = await applyDecision(decision, paths.currentPath, options);
+    outcome = await applyDecision(decision, paths.currentPath, options);
   } catch (error) {
     return {
       ts: new Date().toISOString(),
@@ -138,7 +174,7 @@ export async function reconcileOnce(paths = defaultPaths(), options = {}) {
       decision,
     };
   }
-  return { ts: new Date().toISOString(), ...decision, applied };
+  return { ts: new Date().toISOString(), ...decision, ...outcome };
 }
 
 export async function runLoop({

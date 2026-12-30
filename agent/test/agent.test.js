@@ -108,11 +108,67 @@ test("reconcileOnce hors ligne relit la copie locale", async () => {
   assert.deepEqual(deployed, ["ghcr.io/exemple/fleet-app:nouvelle"]);
 });
 
-test("reconcileOnce refuse si le deploiement echoue, current intact", async () => {
+test("reconcileOnce revient a l'ancienne version si la nouvelle casse", async () => {
   const paths = await makeNode({
     desired: DESIRED,
     current: JSON.stringify({ image: "ghcr.io/exemple/fleet-app:ancienne" }),
   });
+  const deployed = [];
+  const result = await reconcileOnce(paths, {
+    deploy: async ({ image }) => {
+      deployed.push(image);
+      if (image.endsWith(":nouvelle")) {
+        throw new Error("health check en echec");
+      }
+    },
+  });
+  assert.equal(result.action, "deploy");
+  assert.equal(result.applied, false);
+  assert.equal(result.rolledBack, true);
+  assert.equal(result.rollbackImage, "ghcr.io/exemple/fleet-app:ancienne");
+  assert.deepEqual(deployed, [
+    "ghcr.io/exemple/fleet-app:nouvelle",
+    "ghcr.io/exemple/fleet-app:ancienne",
+  ]);
+  const current = JSON.parse(await readFile(paths.currentPath, "utf8"));
+  assert.equal(current.image, "ghcr.io/exemple/fleet-app:ancienne");
+  assert.equal(current.failedImage, "ghcr.io/exemple/fleet-app:nouvelle");
+});
+
+test("reconcileOnce ne reessaie pas une version deja cassee", async () => {
+  const paths = await makeNode({
+    desired: DESIRED,
+    current: JSON.stringify({
+      image: "ghcr.io/exemple/fleet-app:ancienne",
+      failedImage: "ghcr.io/exemple/fleet-app:nouvelle",
+    }),
+  });
+  const deployed = [];
+  const result = await reconcileOnce(paths, {
+    deploy: async ({ image }) => deployed.push(image),
+  });
+  assert.equal(result.action, "noop");
+  assert.equal(result.reason, "failed_version_held");
+  assert.deepEqual(deployed, []);
+});
+
+test("reconcileOnce refuse si le rollback casse aussi", async () => {
+  const paths = await makeNode({
+    desired: DESIRED,
+    current: JSON.stringify({ image: "ghcr.io/exemple/fleet-app:ancienne" }),
+  });
+  const result = await reconcileOnce(paths, {
+    deploy: async () => {
+      throw new Error("docker en panne");
+    },
+  });
+  assert.equal(result.action, "refuse");
+  assert.equal(result.reason, "apply_failed");
+  assert.match(result.error, /rollback en echec/);
+});
+
+test("reconcileOnce refuse un premier deploiement casse sans ancienne version", async () => {
+  const paths = await makeNode({ desired: DESIRED, current: undefined });
   const result = await reconcileOnce(paths, {
     deploy: async () => {
       throw new Error("health check en echec");
@@ -120,6 +176,4 @@ test("reconcileOnce refuse si le deploiement echoue, current intact", async () =
   });
   assert.equal(result.action, "refuse");
   assert.equal(result.reason, "apply_failed");
-  const current = JSON.parse(await readFile(paths.currentPath, "utf8"));
-  assert.equal(current.image, "ghcr.io/exemple/fleet-app:ancienne");
 });
