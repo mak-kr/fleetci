@@ -1,6 +1,8 @@
-import { readFile, writeFile, rename } from "node:fs/promises";
+import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
+import { dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { decideDeployment } from "./decision.js";
+import { deployContainer } from "./docker.js";
 
 function repoPath(name) {
   return fileURLToPath(new URL(`../../fleet/${name}`, import.meta.url));
@@ -9,20 +11,65 @@ function repoPath(name) {
 function defaultPaths() {
   return {
     desiredPath: process.env.FLEET_DESIRED_PATH ?? repoPath("desired.json"),
+    desiredUrl: process.env.FLEET_DESIRED_URL,
+    desiredCachePath:
+      process.env.FLEET_DESIRED_CACHE_PATH ??
+      "/var/lib/fleet/desired-cache.json",
     groupPath: process.env.FLEET_GROUP_PATH ?? "/etc/fleet/group",
     currentPath:
       process.env.FLEET_CURRENT_PATH ?? "/var/lib/fleet/current.json",
   };
 }
 
-export async function runOnce({
-  desiredPath,
-  groupPath,
-  currentPath,
-} = defaultPaths()) {
-  let desired;
+async function writeJsonAtomic(path, value) {
+  await mkdir(dirname(path), { recursive: true });
+  const tmpPath = `${path}.tmp`;
+  await writeFile(tmpPath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  await rename(tmpPath, path);
+}
+
+async function readDesired({ desiredPath, desiredUrl, desiredCachePath, fetchFn }) {
+  if (!desiredUrl) {
+    return {
+      desired: JSON.parse(await readFile(desiredPath, "utf8")),
+      desiredSource: "file",
+    };
+  }
   try {
-    desired = JSON.parse(await readFile(desiredPath, "utf8"));
+    const response = await fetchFn(desiredUrl, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) {
+      throw new Error(`desired URL a repondu ${response.status}`);
+    }
+    const desired = await response.json();
+    await writeJsonAtomic(desiredCachePath, desired).catch(() => {});
+    return { desired, desiredSource: "url" };
+  } catch (urlError) {
+    try {
+      const desired = JSON.parse(await readFile(desiredCachePath, "utf8"));
+      return { desired, desiredSource: "cache", desiredError: urlError.message };
+    } catch {
+      throw urlError;
+    }
+  }
+}
+
+export async function runOnce(
+  { desiredPath, desiredUrl, desiredCachePath, groupPath, currentPath } =
+    defaultPaths(),
+  { fetchFn = fetch } = {},
+) {
+  let desired;
+  let desiredSource;
+  let desiredError;
+  try {
+    ({ desired, desiredSource, desiredError } = await readDesired({
+      desiredPath,
+      desiredUrl,
+      desiredCachePath,
+      fetchFn,
+    }));
   } catch (error) {
     return {
       action: "refuse",
@@ -56,25 +103,32 @@ export async function runOnce({
     }
   }
 
-  return decideDeployment({ group, desired, currentImage });
+  const decision = decideDeployment({ group, desired, currentImage });
+  return {
+    ...decision,
+    desiredSource,
+    ...(desiredError ? { desiredError } : {}),
+  };
 }
 
-export async function applySimulated(decision, currentPath) {
+export async function applyDecision(
+  decision,
+  currentPath,
+  { deploy = deployContainer } = {},
+) {
   if (decision.action !== "deploy") {
     return false;
   }
-  const tmpPath = `${currentPath}.tmp`;
-  const content = JSON.stringify({ image: decision.targetImage }, null, 2);
-  await writeFile(tmpPath, `${content}\n`, "utf8");
-  await rename(tmpPath, currentPath);
+  await deploy({ image: decision.targetImage });
+  await writeJsonAtomic(currentPath, { image: decision.targetImage });
   return true;
 }
 
-export async function reconcileOnce(paths = defaultPaths()) {
-  const decision = await runOnce(paths);
+export async function reconcileOnce(paths = defaultPaths(), options = {}) {
+  const decision = await runOnce(paths, options);
   let applied = false;
   try {
-    applied = await applySimulated(decision, paths.currentPath);
+    applied = await applyDecision(decision, paths.currentPath, options);
   } catch (error) {
     return {
       ts: new Date().toISOString(),
