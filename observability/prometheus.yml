@@ -4,4 +4,15 @@ global:
 scrape_configs:
   - job_name: fleet
     static_configs:
-      - targets: ["host.docker.internal:3000"]
+      - targets: ["host.docker.internal:3001"]
+        labels:
+          node: node1
+          group: canary
+      - targets: ["host.docker.internal:3002"]
+        labels:
+          node: node2
+          group: stable
+      - targets: ["host.docker.internal:3003"]
+        labels:
+          node: node3
+          group: stable
