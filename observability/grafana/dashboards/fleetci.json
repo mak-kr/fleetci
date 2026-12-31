@@ -288,8 +288,8 @@
     "list": []
   },
   "time": {
-    "from": "2026-12-31T09:55:07.671Z",
-    "to": "2026-12-31T09:56:07.981Z"
+    "from": "now-15m",
+    "to": "now"
   },
   "timepicker": {},
   "timezone": "browser",
