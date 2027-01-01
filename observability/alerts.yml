@@ -1,0 +1,18 @@
+groups:
+  - name: fleetci
+    rules:
+      - alert: NoeudAbsent
+        expr: up{job="fleet"} == 0
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.node }} ne répond plus"
+
+      - alert: TauxErreurEleve
+        expr: sum by (node, version) (rate(app_errors_total[1m])) / sum by (node, version) (rate(app_requests_total[1m])) > 0.05
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.node }} ({{ $labels.version }}) : {{ $value | humanizePercentage }} d'erreurs"
