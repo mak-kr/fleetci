@@ -12,11 +12,10 @@ write() {
 }
 
 old=$(jq -r .stable "$DESIRED")
+trap 'write "$old" "$old"' EXIT
 write "$IMAGE" "$old"
 
-if "$(dirname "$0")/canary.sh" "$VERSION"; then
-  write "$IMAGE" "$IMAGE"
-else
-  write "$old" "$old"
-  exit 1
-fi
+"$(dirname "$0")/canary.sh" "$VERSION"
+
+trap - EXIT
+write "$IMAGE" "$IMAGE"
