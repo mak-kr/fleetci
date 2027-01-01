@@ -2,3 +2,4 @@ node_modules/
 .env
 *.key
 secrets.env
+.DS_Store
