@@ -1,0 +1,10 @@
+# Généré par Ansible depuis l'inventaire ; ne pas éditer à la main.
+{% for node in groups['edge'] | sort %}
+{% set v = hostvars[node] %}
+{% set ip = v.fleet_publish_host | default(v.ansible_host) %}
+{% set port = v.fleet_app_port | default(3000) | int %}
+- targets: [{{ (ip ~ ':' ~ port) | to_json }}]
+  labels:
+    node: {{ node | to_json }}
+    group: {{ v.fleet_group | to_json }}
+{% endfor %}

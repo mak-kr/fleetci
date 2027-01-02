@@ -7,6 +7,7 @@
     ansible_python_interpreter: /usr/bin/python3
     fleet_monitoring_dir: /opt/fleetci-role2-lab-monitoring
     fleet_monitoring_project: fleetci-role2-lab-monitoring
+    fleet_generate_targets: false
     fleet_monitoring_source: "{{ playbook_dir }}/lab"
   roles:
     - monitoring

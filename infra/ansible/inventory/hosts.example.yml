@@ -13,12 +13,27 @@ all:
     fleet_cosign_public_key: ""
     fleet_cosign_version: ""
     fleet_cosign_sha256: {}
+    # Dossier agent/ du rôle 3 (pas le seul agent.sh).
     fleet_agent_source: ""
-    fleet_desired_url: ""
+    # Confirmer uniquement après validation du refus des images non signées.
+    fleet_confirm_agent_signature_verification: false
+    # Option par nœud : fleet_publish_host = IPv4 de l'interface accessible
+    # à Prometheus, si elle diffère de ansible_host.
+    # URL HTTPS directe, sans jeton dans l'URL ; à confirmer avant démo.
+    # Candidat si le dépôt est public et le cache acceptable :
+    # https://raw.githubusercontent.com/mak-kr/fleetci/fleet-state/fleet/desired.json
+    fleet_desired_url: "https://raw.githubusercontent.com/mak-kr/fleetci/fleet-state/fleet/desired.json"
     fleet_monitoring_source: ""
     fleet_monitoring_compose: compose.yml
     # Fichiers relatifs à la source, à adapter aux fichiers du rôle 4.
-    fleet_monitoring_files: [compose.yml, prometheus.yml]
+    fleet_generate_targets: true
+    fleet_monitoring_files:
+      - compose.yml
+      - prometheus.yml
+      - alerts.yml
+      - grafana/dashboards/fleetci.json
+      - grafana/provisioning/dashboards/fleetci.yml
+      - grafana/provisioning/datasources/prometheus.yml
     # Optionnel : chemin absolu d'un .env hors Git sur le contrôleur.
     fleet_monitoring_env_source: ""
   children:

@@ -28,13 +28,16 @@
               - fleet_agent_source | length > 0
               - fleet_cosign_version | length > 0
               - fleet_cosign_sha256 | length > 0
-              - fleet_desired_url is match('^https://')
+              - fleet_desired_url is match('^https://[A-Za-z0-9._~:/?&=+@%,!$()*;-]+$')
+              - not (fleet_desired_url | urlsplit('username'))
+              - not (fleet_desired_url | urlsplit('password'))
+              - not (fleet_desired_url | urlsplit('fragment'))
+              - fleet_desired_url | urlsplit('hostname') | length > 0
         - name: Vérifier les chemins sur le contrôleur
           ansible.builtin.stat:
             path: "{{ item }}"
           loop:
             - "{{ fleet_cosign_public_key }}"
-            - "{{ fleet_agent_source }}"
           delegate_to: localhost
           become: false
           register: edge_artifacts
@@ -42,6 +45,28 @@
           ansible.builtin.assert:
             that: item.stat.exists and item.stat.isreg
           loop: "{{ edge_artifacts.results }}"
+        - name: Valider les fichiers et le contrat de signature de l'agent
+          ansible.builtin.include_role:
+            name: node
+            tasks_from: preflight
+        - name: Vérifier que l'URL distante renvoie l'objet JSON attendu depuis le nœud
+          ansible.builtin.uri:
+            url: "{{ fleet_desired_url }}"
+            return_content: true
+            validate_certs: true
+            use_netrc: false
+            follow_redirects: none
+            timeout: 5
+          register: desired_probe
+          no_log: true
+        - name: Valider le contrat JSON sans afficher la réponse
+          ansible.builtin.assert:
+            that:
+              - (desired_probe.content | from_json) is mapping
+              - (desired_probe.content | from_json).canary is string
+              - (desired_probe.content | from_json).stable is string
+          no_log: true
+
     - name: Vérifier le fichier Compose fourni par le rôle 4
       when: "'monitoring' in group_names"
       block:

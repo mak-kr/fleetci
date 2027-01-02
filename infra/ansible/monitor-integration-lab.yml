@@ -1,0 +1,49 @@
+---
+# Monitoring du rôle 4 sur le contrôleur uniquement. IP Edge de documentation :
+# test de découverte des cibles, pas un test de collecte de métriques.
+- name: Tester le monitoring du rôle 4
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: true
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+    fleet_monitoring_dir: /opt/fleetci-role2-integration-monitoring
+    fleet_monitoring_project: fleetci-role2-integration-monitoring
+    fleet_generate_targets: true
+    fleet_monitoring_files:
+      - compose.yml
+      - prometheus.yml
+      - alerts.yml
+      - grafana/dashboards/fleetci.json
+      - grafana/provisioning/dashboards/fleetci.yml
+      - grafana/provisioning/datasources/prometheus.yml
+  roles:
+    - monitoring
+  post_tasks:
+    - name: Attendre les cibles détectées par Prometheus
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9090/api/v1/targets
+        return_content: true
+      register: discovered
+      until: discovered.json.data.activeTargets | default([]) | length == 3
+      retries: 20
+      delay: 3
+      become: false
+
+    - name: Vérifier les labels découverts
+      ansible.builtin.assert:
+        that:
+          - (discovered.json.data.activeTargets | map(attribute='labels.node') | list | sort) == ['edge-canary', 'edge-stable-1', 'edge-stable-2']
+          - (discovered.json.data.activeTargets | map(attribute='labels.group') | list | sort) == ['canary', 'stable', 'stable']
+        success_msg: Trois cibles et leurs groupes sont découverts (état UP non exigé ici).
+
+    - name: Attendre Grafana
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/api/health
+        status_code: 200
+      register: grafana
+      until: grafana.status | default(0) == 200
+      retries: 20
+      delay: 3
+      become: false

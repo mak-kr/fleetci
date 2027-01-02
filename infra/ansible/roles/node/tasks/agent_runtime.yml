@@ -1,0 +1,40 @@
+---
+- name: Créer les sous-répertoires de l'agent
+  ansible.builtin.file:
+    path: "{{ fleet_agent_dir }}/{{ item | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop: "{{ fleet_agent_files }}"
+  when: item | dirname | length > 0
+
+- name: Copier tous les fichiers d'exécution attendus de l'agent
+  ansible.builtin.copy:
+    src: "{{ fleet_agent_source }}/{{ item }}"
+    dest: "{{ fleet_agent_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "{{ '0755' if item == 'agent.sh' else '0644' }}"
+  loop: "{{ fleet_agent_files }}"
+  register: agent_runtime_copy
+
+- name: Valider la syntaxe du lanceur
+  ansible.builtin.command:
+    argv: [/bin/sh, -n, "{{ fleet_agent_dir }}/agent.sh"]
+  changed_when: false
+
+- name: Valider la syntaxe JavaScript des modules
+  ansible.builtin.command:
+    argv: ["{{ fleet_nodejs_root }}/{{ fleet_nodejs_dist }}/bin/node", --check, "{{ fleet_agent_dir }}/{{ item }}"]
+  loop: "{{ fleet_agent_files }}"
+  when: item is search('[.](js|mjs|cjs)$')
+  changed_when: false
+
+- name: Vérifier que le port est publié sur une adresse du nœud
+  ansible.builtin.assert:
+    that:
+      - (fleet_publish_host | default(ansible_host)) in ansible_all_ipv4_addresses
+      - fleet_app_port | int >= 1
+      - fleet_app_port | int <= 65535
+    fail_msg: fleet_publish_host doit être une IPv4 réellement présente sur le nœud.

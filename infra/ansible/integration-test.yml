@@ -1,0 +1,59 @@
+---
+# Uniquement rendu de template sur le contrôleur ; aucune connexion aux IP fictives.
+- name: Tester la génération et le rejeu de targets/nodes.yml
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  tasks:
+    - name: Créer un dossier temporaire
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: fleetci-targets-
+      register: test_dir
+
+    - name: Exécuter le test et nettoyer
+      block:
+        - name: Générer le fichier avec le véritable rôle
+          ansible.builtin.include_role:
+            name: monitoring
+            tasks_from: targets
+          vars:
+            fleet_monitoring_dir: "{{ test_dir.path }}"
+
+        - name: Relire le fichier produit
+          ansible.builtin.slurp:
+            src: "{{ test_dir.path }}/targets/nodes.yml"
+          register: targets_raw
+
+        - name: Vérifier les trois groupes et adresses exactes de l'inventaire exemple
+          ansible.builtin.assert:
+            that:
+              - (targets_raw.content | b64decode | from_yaml) == expected
+          vars:
+            expected:
+              - targets: ["192.0.2.11:3000"]
+                labels: {node: edge-canary, group: canary}
+              - targets: ["192.0.2.12:3000"]
+                labels: {node: edge-stable-1, group: stable}
+              - targets: ["192.0.2.13:3000"]
+                labels: {node: edge-stable-2, group: stable}
+
+        - name: Régénérer à l'identique
+          ansible.builtin.include_role:
+            name: monitoring
+            tasks_from: targets
+          vars:
+            fleet_monitoring_dir: "{{ test_dir.path }}"
+
+        - name: Vérifier l'idempotence du template
+          ansible.builtin.assert:
+            that: not fleet_targets_render.changed
+            success_msg: Les cibles sont exactes et leur génération est idempotente.
+      always:
+        - name: Nettoyer uniquement le dossier du test
+          ansible.builtin.file:
+            path: "{{ test_dir.path }}"
+            state: absent

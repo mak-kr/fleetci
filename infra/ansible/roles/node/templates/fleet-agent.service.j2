@@ -12,7 +12,11 @@ Type=simple
 User=root
 WorkingDirectory={{ fleet_agent_dir }}
 EnvironmentFile={{ fleet_config_dir }}/secrets.env
-Environment="FLEET_DESIRED_URL={{ fleet_desired_url }}"
+Environment="FLEET_DESIRED_URL={{ fleet_desired_url | replace('%', '%%') }}"
+Environment="FLEET_PUBLISH_HOST={{ fleet_publish_host | default(ansible_host) }}"
+Environment="FLEET_APP_PORT={{ fleet_app_port | int }}"
+Environment="FLEET_GROUP_PATH={{ fleet_config_dir }}/group"
+Environment="PATH={{ fleet_nodejs_root }}/{{ fleet_nodejs_dist }}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 ExecStart={{ fleet_agent_dir }}/agent.sh
 Restart=on-failure
 RestartSec=5

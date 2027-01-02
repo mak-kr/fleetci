@@ -1,0 +1,54 @@
+---
+- name: Choisir le binaire Node 22 adapté au nœud
+  ansible.builtin.set_fact:
+    fleet_nodejs_arch: "{{ 'x64' if ansible_architecture == 'x86_64' else 'arm64' }}"
+
+- name: Valider la version et la somme de contrôle
+  ansible.builtin.assert:
+    that:
+      - ansible_architecture in ['x86_64', 'aarch64']
+      - fleet_nodejs_version is match('^v22[.][0-9]+[.][0-9]+$')
+      - fleet_nodejs_sha256[fleet_nodejs_arch] | default('') is match('^[a-fA-F0-9]{64}$')
+
+- name: Définir les chemins Node
+  ansible.builtin.set_fact:
+    fleet_nodejs_dist: "node-{{ fleet_nodejs_version }}-linux-{{ fleet_nodejs_arch }}"
+
+- name: Créer les répertoires d'installation et de cache
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - "{{ fleet_nodejs_root }}"
+    - /var/cache/fleetci
+
+- name: Télécharger Node.js depuis la distribution officielle avec SHA-256 épinglé
+  ansible.builtin.get_url:
+    url: "https://nodejs.org/dist/{{ fleet_nodejs_version }}/{{ fleet_nodejs_dist }}.tar.xz"
+    dest: "/var/cache/fleetci/{{ fleet_nodejs_dist }}.tar.xz"
+    checksum: "sha256:{{ fleet_nodejs_sha256[fleet_nodejs_arch] }}"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Installer la distribution Node dans son dossier versionné
+  ansible.builtin.unarchive:
+    src: "/var/cache/fleetci/{{ fleet_nodejs_dist }}.tar.xz"
+    dest: "{{ fleet_nodejs_root }}"
+    remote_src: true
+    owner: root
+    group: root
+    creates: "{{ fleet_nodejs_root }}/{{ fleet_nodejs_dist }}/bin/node"
+
+- name: Vérifier la version exacte installée
+  ansible.builtin.command:
+    argv: ["{{ fleet_nodejs_root }}/{{ fleet_nodejs_dist }}/bin/node", --version]
+  register: fleet_node_version_check
+  changed_when: false
+
+- name: Refuser une version inattendue
+  ansible.builtin.assert:
+    that: fleet_node_version_check.stdout == fleet_nodejs_version
