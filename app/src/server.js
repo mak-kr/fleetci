@@ -20,19 +20,40 @@ function fakeTemperature() {
   return Number((21.5 + Math.sin(minutes / 10) * 1.5).toFixed(2));
 }
 
+function boundedNumber(value, min, max) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return min;
+  return Math.min(max, Math.max(min, number));
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function sendJson(res, status, body) {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body) + "\n");
 }
 
-export function createServer() {
+export function createServer(options = {}) {
+  const errorRate = boundedNumber(
+    options.errorRate ?? process.env.ERROR_RATE ?? 0,
+    0,
+    1,
+  );
+  const latencyMs = boundedNumber(
+    options.latencyMs ?? process.env.LATENCY_MS ?? 0,
+    0,
+    10000,
+  );
+  const random = options.random ?? Math.random;
   let requests = 0;
   let errors = 0;
   let completed = 0;
   let durationSum = 0;
   const bucketCounts = new Array(BUCKETS.length).fill(0);
 
-  return createHttpServer((req, res) => {
+  return createHttpServer(async (req, res) => {
     const started = performance.now();
     requests += 1;
 
@@ -87,6 +108,11 @@ export function createServer() {
     }
 
     if (url.pathname === "/") {
+      if (latencyMs > 0) await sleep(latencyMs);
+      if (random() < errorRate) {
+        sendJson(res, 500, { error: "injected_error", version: VERSION });
+        return;
+      }
       sendJson(res, 200, {
         app: "fleet-app",
         version: VERSION,
