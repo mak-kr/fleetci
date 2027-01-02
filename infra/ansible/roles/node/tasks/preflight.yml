@@ -1,0 +1,38 @@
+---
+- name: Exiger les contrats de l'agent réel
+  ansible.builtin.assert:
+    that:
+      - fleet_confirm_agent_signature_verification | bool
+      - fleet_agent_source | length > 0
+      - fleet_agent_files | length > 0
+      - "'agent.sh' in fleet_agent_files"
+      - "'package.json' in fleet_agent_files"
+      - "'src/agent.js' in fleet_agent_files"
+      - "'src/decision.js' in fleet_agent_files"
+      - "'src/docker.js' in fleet_agent_files"
+      - fleet_nodejs_version is match('^v22[.][0-9]+[.][0-9]+$')
+    fail_msg: Confirmer en équipe le véritable agent avec vérification Cosign avant d'activer son service.
+
+- name: Valider les chemins relatifs d'exécution autorisés
+  ansible.builtin.assert:
+    that:
+      - item == 'agent.sh' or item == 'package.json' or item is match('^src/[a-zA-Z0-9_./-]+[.](js|mjs|cjs|json)$')
+      - "'..' not in item.split('/')"
+  loop: "{{ fleet_agent_files }}"
+
+- name: Vérifier les fichiers de l'agent sur le contrôleur
+  ansible.builtin.stat:
+    path: "{{ fleet_agent_source }}/{{ item }}"
+    follow: false
+  delegate_to: localhost
+  become: false
+  loop: "{{ fleet_agent_files }}"
+  register: agent_sources
+
+- name: Refuser tout artefact manquant ou lien symbolique
+  ansible.builtin.assert:
+    that: item.stat.exists and item.stat.isreg
+    fail_msg: "Fichier d'agent manquant ou non régulier : {{ item.item }}"
+  loop: "{{ agent_sources.results }}"
+  loop_control:
+    label: "{{ item.item }}"

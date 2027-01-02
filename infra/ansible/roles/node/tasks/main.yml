@@ -7,7 +7,7 @@
 
 - name: Dépendances de l'agent
   ansible.builtin.apt:
-    name: [openssl, ca-certificates, curl, jq]
+    name: [openssl, ca-certificates, curl, jq, xz-utils]
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -117,14 +117,22 @@
       ansible.builtin.command: /usr/local/bin/cosign version
       changed_when: false
 
-- name: Déposer l'agent
+- name: Installer Node.js 22 pour l'agent réel
+  ansible.builtin.include_tasks: nodejs.yml
+  when: not fleet_lab | bool
+
+- name: Déposer les fichiers d'exécution de l'agent réel
+  ansible.builtin.include_tasks: agent_runtime.yml
+  when: not fleet_lab | bool
+
+- name: Déposer l'agent factice
   ansible.builtin.copy:
     src: "{{ fleet_agent_source }}"
     dest: "{{ fleet_agent_dir }}/agent.sh"
     owner: root
     group: root
     mode: '0755'
-  register: agent_copy
+  when: fleet_lab | bool
 
 - name: Déployer le service réel
   when: not fleet_lab | bool
@@ -140,7 +148,7 @@
         name: fleet-agent
         daemon_reload: "{{ agent_unit.changed }}"
         enabled: true
-        state: "{{ 'restarted' if agent_copy.changed or agent_unit.changed else 'started' }}"
+        state: "{{ 'restarted' if agent_runtime_copy.changed or agent_unit.changed else 'started' }}"
 
 - name: Exécuter uniquement le script factice en mode laboratoire
   ansible.builtin.command: "{{ fleet_agent_dir }}/agent.sh"

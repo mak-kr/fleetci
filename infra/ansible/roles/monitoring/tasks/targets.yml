@@ -1,0 +1,39 @@
+---
+- name: Exiger au moins un nœud Edge dans l'inventaire
+  ansible.builtin.assert:
+    that:
+      - groups['edge'] | default([]) | length > 0
+    fail_msg: Aucun nœud Edge à surveiller.
+
+- name: Valider les variables de chaque cible
+  ansible.builtin.assert:
+    that:
+      - hostvars[item].ansible_host is defined
+      - hostvars[item].fleet_group in ['canary', 'stable']
+      - (hostvars[item].fleet_app_port | default(3000) | string) is match('^[0-9]+$')
+      - hostvars[item].fleet_app_port | default(3000) | int >= 1
+      - hostvars[item].fleet_app_port | default(3000) | int <= 65535
+  loop: "{{ groups['edge'] | sort }}"
+
+- name: Vérifier les adresses IPv4 et exclure loopback et adresses non assignables
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - "import ipaddress,sys; ip=ipaddress.IPv4Address(sys.argv[1]); assert not (ip.is_loopback or ip.is_unspecified or ip.is_multicast or ip.is_link_local)"
+      - "{{ hostvars[item].fleet_publish_host | default(hostvars[item].ansible_host) }}"
+  loop: "{{ groups['edge'] | sort }}"
+  changed_when: false
+
+- name: Créer le dossier targets
+  ansible.builtin.file:
+    path: "{{ fleet_monitoring_dir }}/targets"
+    state: directory
+    mode: '0755'
+
+- name: Générer les cibles Prometheus depuis l'inventaire
+  ansible.builtin.template:
+    src: nodes.yml.j2
+    dest: "{{ fleet_monitoring_dir }}/targets/nodes.yml"
+    mode: '0644'
+  register: fleet_targets_render

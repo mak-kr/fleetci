@@ -3,6 +3,7 @@
   ansible.builtin.assert:
     that:
       - fleet_monitoring_compose in fleet_monitoring_files
+      - not (fleet_generate_targets | bool and item == 'targets/nodes.yml')
       - item is match('^[a-zA-Z0-9_-][a-zA-Z0-9_./-]*$')
       - "'..' not in item.split('/')"
       - item is not search('(^|/)(\\.env|secrets\\.env)$')
@@ -49,6 +50,11 @@
     group: root
     mode: '0644'
   loop: "{{ fleet_monitoring_files }}"
+  register: fleet_monitoring_files_copy
+
+- name: Générer targets/nodes.yml pour la configuration du rôle 4
+  ansible.builtin.include_tasks: targets.yml
+  when: fleet_generate_targets | bool
 
 - name: Déposer les variables sensibles fournies hors Git
   ansible.builtin.copy:
@@ -94,7 +100,7 @@
 
 - name: Démarrer ou réconcilier la stack
   ansible.builtin.command:
-    argv: [docker, compose, --project-name, "{{ fleet_monitoring_project }}", -f, "{{ fleet_monitoring_compose }}", up, -d, --wait, --wait-timeout, "120"]
+    argv: "{{ ['docker', 'compose', '--project-name', fleet_monitoring_project, '-f', fleet_monitoring_compose, 'up', '-d', '--wait', '--wait-timeout', '120'] + (['--force-recreate'] if fleet_monitoring_files_copy.changed else []) }}"
   args:
     chdir: "{{ fleet_monitoring_dir }}"
   register: compose_up

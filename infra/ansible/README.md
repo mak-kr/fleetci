@@ -27,7 +27,7 @@ Ansible ne fait pas les rollouts ni les vérifications de signature de chaque im
 | Clé publique | `/etc/fleet/cosign.pub` |
 | Secrets | `/etc/fleet/secrets.env` (root:root, 0600) |
 | Identité proposée | `/etc/fleet/node-id`, FLEET_NODE_ID, FLEET_NODE_TOKEN |
-| Agent proposé | Un script Bash autonome fourni par le rôle 3, chemin configurable, lancé au premier plan par systemd ; FLEET_DESIRED_URL |
+| Agent proposé | Lanceur agent.sh + modules JavaScript du rôle 3 ; Node.js 22, systemd et FLEET_DESIRED_URL |
 | Port app proposé | 3000/TCP (modifier fleet_app_port si besoin) |
 | Monitoring | Compose fourni par rôle 4 ; accès UI sur loopback via tunnel SSH ; collecte vers IP des nœuds |
 
@@ -122,8 +122,10 @@ Paramètres à remplir dans l'inventaire local :
 - `fleet_cosign_public_key` : chemin absolu de la clé publique du rôle 1.
 - `fleet_cosign_version` : tag ex. vX.Y.Z, `fleet_cosign_sha256` : mapping
   amd64/arm64 contenant les SHA-256 officiels vérifiés de cette version.
-- `fleet_agent_source` : chemin absolu du vrai script agent fourni par le
-  rôle 3 (autonome, LF, exécutable avec Bash via shebang).
+- `fleet_agent_source` : chemin absolu du dossier `agent/` réel du rôle 3.
+  Le lanceur et les modules nécessaires sont copiés avec une liste explicite.
+- `fleet_confirm_agent_signature_verification: true` seulement après un test
+  de refus d'image non signée par le rôle 3 (voir section 8).
 - `fleet_desired_url` : URL HTTPS réelle ; si dépôt privé, convenir de la
   méthode d'accès avec le rôle 3. Aucun PAT dans l'URL.
 - `fleet_monitoring_source` : dossier absolu de configurations du rôle 4,
@@ -224,3 +226,83 @@ gérée par le paquet Ubuntu :
 
 Si ARM64 ne fonctionne pas, le mode FLEET_LAB_ARM64=0 permet
 de poursuivre les tests AMD64 sans prétendre valider ARM64.
+
+## 8. Intégration avec les rôles 3 et 4 — 2 janvier 2027
+
+### Agent
+
+Le code observé sur `role3/rollback` utilise Node.js 22 et le lanceur
+`agent/agent.sh`, avec `package.json` et les trois modules `src/`.
+Ansible les copie, vérifie leur syntaxe et configure systemd. La version
+Node v22.23.0 est épinglée, avec les SHA-256 x64 et ARM64 officiels
+(https://nodejs.org/dist/v22.23.0/SHASUMS256.txt). Actualiser les deux
+empreintes si l'équipe change la version. Aucun npm install n'est requis
+pour les fichiers examinés (pas de dépendances externes).
+
+Par défaut l'agent reçoit `FLEET_PUBLISH_HOST=ansible_host` et
+`FLEET_APP_PORT=3000`. Pour une machine ayant plusieurs interfaces,
+renseigner l'IPv4 de collecte avec `fleet_publish_host` par nœud ;
+elle doit être présente sur celui-ci. Le CIDR du monitoring doit être
+autorisé par le filtre Docker. Exécuter le trafic de test depuis une
+source autorisée, ou convenir d'une politique distincte avec le groupe.
+
+L'agent examiné ne lance pas encore de vérification Cosign avant
+`docker run`. Installer Cosign et sa clé avec Ansible ne suffit pas.
+Le déploiement réel est bloqué par défaut jusqu'à confirmation
+explicite du test de signature (y compris rollback). Cette confirmation
+manuelle ne remplace pas la vérification cryptographique par l'agent.
+
+### État désiré
+
+Le service systemd reçoit `FLEET_DESIRED_URL` depuis `fleet_desired_url`
+dans l'inventaire local. Avant modification des hôtes, le playbook
+vérifie depuis chaque nœud la disponibilité HTTPS et les clés JSON
+`canary` et `stable` (chaînes). Ne renseigner aucune information
+d'authentification dans l'URL.
+
+Candidat à confirmer en équipe :
+`https://raw.githubusercontent.com/mak-kr/fleetci/fleet-state/fleet/desired.json`.
+Au moment de la préparation, la branche fleet-state n'était pas visible.
+Si le dépôt est privé, le raw anonyme ne convient pas ; la méthode
+d'accès doit être validée avec le rôle 3. L'agent examiné ne fournit
+pas d'en-tête d'authentification. En cas d'usage GitHub, mesurer aussi
+le délai de propagation/cache avant de dépendre d'une boucle de 30 s.
+
+Le script `observability/rollout.sh` examiné écrit le fichier local
+uniquement. Le propriétaire du rollout doit publier chaque changement
+(canary, promotion, rollback) vers la source effectivement interrogée
+par les agents. Une branche seule ne synchronise rien. Alternative :
+un endpoint HTTPS convenu, lisible par les agents, qui sert le fichier
+mis à jour par le rollout sans cache. Pas de modification du script
+du rôle 4 dans ce rôle.
+
+### Monitoring
+
+D'après `role4/pannes`, les six fichiers Compose/Prometheus/alertes/Grafana
+sont copiés via une liste explicite. `targets/nodes.yml` est généré
+automatiquement (IP et port, labels node et group) dans
+`/opt/fleet-monitoring/targets/` à côté de prometheus.yml.
+La découverte est rafraîchie par Prometheus (10 s dans la configuration
+examinée). Le fichier source targets/nodes.yml n'est pas copié.
+Les adresses documentaires de l'exemple ne sont pas celles de la démo.
+
+### Validation ciblée (sans reconstruire les conteneurs SSH)
+
+Depuis une copie Linux sur la VM, avec Ansible activé :
+
+```bash
+bash scripts/test-integration.sh
+# Facultatif : chemin absolu du dossier observability/ du rôle 4,
+# extrait de role4/pannes dans un emplacement séparé.
+bash scripts/test-integration.sh /chemin/vers/observability
+# Après vérification, arrêter uniquement cette stack de test :
+bash scripts/cleanup-integration.sh
+```
+
+Le test vérifie les trois entrées YAML et l'idempotence du rendu.
+La stack optionnelle vérifie que Prometheus découvre les 3 cibles
+avec leurs labels et que Grafana répond. Les IP de documentation
+ne sont pas joignables : ce test ne valide ni des métriques collectées,
+ni un rollout, ni le lancement réel de l'agent, ni les firewalls.
+Les ports locaux utilisés sont 9090 et 3000 ; les libérer au préalable
+si une autre stack les utilise. Aucun changement de QEMU nécessaire.

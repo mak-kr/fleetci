@@ -3,3 +3,12 @@ fleet_config_dir: /etc/fleet
 fleet_agent_dir: /opt/fleet-agent
 fleet_lab: false
 fleet_desired_url: ""
+# Version Node 22 épinglée ; pour changer de version, actualiser les deux SHA.
+fleet_nodejs_version: v22.23.0
+fleet_nodejs_sha256:
+  x64: 14d7de44f235534799f8b171a4050d9a6a4bc99c87e053a25d3d54afa580aa20
+  arm64: 4018815ac1bed4f18208901bbde524fee881253b591ee7bc952660e69bd057af
+fleet_nodejs_root: /opt/fleet-nodejs
+# Fichiers d'exécution de l'agent ; ajouter les futurs modules du rôle 3.
+fleet_agent_files: [agent.sh, package.json, src/agent.js, src/decision.js, src/docker.js]
+fleet_confirm_agent_signature_verification: false
